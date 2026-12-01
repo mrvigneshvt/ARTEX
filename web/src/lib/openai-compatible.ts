@@ -6,6 +6,44 @@
 
 /** Value of the preset entry in the format selector. Never sent to the API. */
 export const OPENAI_COMPATIBLE_PRESET = "openai-compatible";
+export const OPENCODE_GO_PRESET = "opencode-go";
+export const OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1";
+export const OPENCODE_GO_SESSION_HEADER = "x-opencode-session";
+export const OPENCODE_GO_USER_AGENT = "ARTEX/0.7.1";
+
+export function opencodeGoPresetDefaults(name: string) {
+  return {
+    format: "openai" as const,
+    baseUrl: OPENCODE_GO_BASE_URL,
+    sessionHeaderKey: OPENCODE_GO_SESSION_HEADER,
+    userAgent: OPENCODE_GO_USER_AGENT,
+    name: name.trim() ? name : "OpenCode Go",
+  };
+}
+
+/** Re-derive the UI-only Go preset only for its canonical HTTPS endpoint. */
+export function opencodeGoPresetSelected(format: string | null | undefined, baseURL: string | null | undefined) {
+  if (format !== "openai" || !baseURL) return false;
+  try {
+    const url = new URL(baseURL.trim());
+    return (
+      url.protocol === "https:" &&
+      url.hostname.toLowerCase() === "opencode.ai" &&
+      url.port === "" &&
+      url.pathname.replace(/\/$/, "") === "/inference/go/openai/v1" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.search === "" &&
+      url.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function modelLoadMissingAPIKey(format: string, apiKey: string, hasProfileId: boolean) {
+  return format !== "ollama" && !apiKey.trim() && !hasProfileId;
+}
 
 /**
  * Base-URL shape shown as a placeholder for the preset. Deliberately a shape and

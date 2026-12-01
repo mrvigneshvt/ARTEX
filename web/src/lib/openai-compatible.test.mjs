@@ -1,11 +1,40 @@
 import {
   isCustomOpenAIBaseURL,
+  modelLoadMissingAPIKey,
   OPENAI_COMPATIBLE_BASE_PLACEHOLDER,
+  OPENCODE_GO_BASE_URL,
   openAICompatiblePresetMissingBaseURL,
   openAICompatiblePresetSelected,
+  opencodeGoPresetDefaults,
+  opencodeGoPresetSelected,
 } from "./openai-compatible.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("OpenCode Go preset reopens only for its exact HTTPS endpoint", () => {
+  assert.equal(opencodeGoPresetSelected("openai", "https://opencode.ai/inference/go/openai/v1"), true);
+  assert.equal(opencodeGoPresetSelected("openai", "https://opencode.ai/inference/go/openai/v1/"), true);
+  assert.equal(opencodeGoPresetSelected("openai", "https://opencode.ai.evil.test/inference/go/openai/v1"), false);
+  assert.equal(opencodeGoPresetSelected("openai", "https://opencode.ai/other/v1"), false);
+  assert.equal(opencodeGoPresetSelected("anthropic", OPENCODE_GO_BASE_URL), false);
+});
+
+test("OpenCode Go preset supplies the expected wire settings and preserves a chosen name", () => {
+  assert.deepEqual(opencodeGoPresetDefaults(""), {
+    format: "openai",
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
+    sessionHeaderKey: "x-opencode-session",
+    userAgent: "ARTEX/0.7.1",
+    name: "OpenCode Go",
+  });
+  assert.equal(opencodeGoPresetDefaults("  My profile  ").name, "  My profile  ");
+});
+
+test("model loading allows keyless Ollama but requires a key for a new remote profile", () => {
+  assert.equal(modelLoadMissingAPIKey("ollama", "", false), false);
+  assert.equal(modelLoadMissingAPIKey("openai", "", false), true);
+  assert.equal(modelLoadMissingAPIKey("openai", "", true), false);
+});
 
 test("isCustomOpenAIBaseURL treats a self-hosted or relayed host as custom", () => {
   assert.equal(isCustomOpenAIBaseURL("https://gw.example/v1"), true);
