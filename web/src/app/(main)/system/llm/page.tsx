@@ -30,10 +30,15 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import {
+  modelLoadMissingAPIKey,
   OPENAI_COMPATIBLE_BASE_PLACEHOLDER,
   OPENAI_COMPATIBLE_PRESET,
+  OPENCODE_GO_BASE_URL,
+  OPENCODE_GO_PRESET,
   openAICompatiblePresetMissingBaseURL,
   openAICompatiblePresetSelected,
+  opencodeGoPresetDefaults,
+  opencodeGoPresetSelected,
 } from "@/lib/openai-compatible";
 import { setVisibleInterval } from "@/lib/polling";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
@@ -353,6 +358,7 @@ function ProfileSheet({
   // format and the expected base-URL shape, and is never stored, so it is
   // re-derived from the saved base URL when a profile reopens.
   const [compatPreset, setCompatPreset] = React.useState(false);
+  const [goPreset, setGoPreset] = React.useState(false);
   const [model, setModel] = React.useState("");
   const [baseUrl, setBaseUrl] = React.useState("");
   const [proxy, setProxy] = React.useState("");
@@ -380,11 +386,18 @@ function ProfileSheet({
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
   const [modelQuery, setModelQuery] = React.useState(""); // filter text for the loaded model list; reset on open/close
+  const modelRequest = React.useRef(0);
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
   // the drawer is a clean start, leaving no leftovers from the previous profile.
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      modelRequest.current += 1;
+      setModels([]);
+      setLoadingModels(false);
+      setModelsOpen(false);
+      return;
+    }
     setName(profile?.name ?? "");
     setFormat(
       profile?.format === "openai" ||
@@ -395,6 +408,7 @@ function ProfileSheet({
         : "anthropic",
     );
     setCompatPreset(openAICompatiblePresetSelected(profile?.format, profile?.base_url));
+    setGoPreset(opencodeGoPresetSelected(profile?.format, profile?.base_url));
     setModel(profile?.model ?? "");
     setBaseUrl(profile?.base_url ?? "");
     setProxy(profile?.proxy ?? "");
@@ -422,6 +436,8 @@ function ProfileSheet({
     setApiKey("");
     setKeyHint(profile?.api_key_hint ?? "");
     setModels([]);
+    modelRequest.current += 1;
+    setLoadingModels(false);
     setModelsOpen(false);
     setModelQuery("");
   }, [open, profile]);
@@ -438,11 +454,17 @@ function ProfileSheet({
 
   async function loadModels() {
     if (loadingModels) return;
+    if (modelLoadMissingAPIKey(format, apiKey, Boolean(profileId))) {
+      toast.error(t("Enter an API key before loading models"));
+      return;
+    }
+    const request = ++modelRequest.current;
     setLoadingModels(true);
     setModels([]);
     setModelQuery("");
     try {
       const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
+      if (request !== modelRequest.current) return;
       if (r.ok && r.models && r.models.length > 0) {
         setModels(r.models);
         setModelsOpen(true);
@@ -451,9 +473,10 @@ function ProfileSheet({
         toast.error(t("Failed to load models: {error}", { error: r.error ?? t("no models returned") }));
       }
     } catch (e) {
+      if (request !== modelRequest.current) return;
       toast.error(t("Error loading models: {error}", { error: (e as Error).message }));
     } finally {
-      setLoadingModels(false);
+      if (request === modelRequest.current) setLoadingModels(false);
     }
   }
 
@@ -571,6 +594,9 @@ function ProfileSheet({
     // as an empty base URL.
     basePlaceholder = OPENAI_COMPATIBLE_BASE_PLACEHOLDER;
   }
+  let formatValue: string = format;
+  if (compatPreset) formatValue = OPENAI_COMPATIBLE_PRESET;
+  if (goPreset) formatValue = OPENCODE_GO_PRESET;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -608,13 +634,27 @@ function ProfileSheet({
             <div className="grid gap-2">
               <Label>{t("Format")}</Label>
               <Select
-                value={compatPreset ? OPENAI_COMPATIBLE_PRESET : format}
+                value={formatValue}
                 onValueChange={(v) => {
                   // The preset is not a wire format: it selects openai and is
                   // remembered only for the placeholder and the hint below.
                   const preset = v === OPENAI_COMPATIBLE_PRESET;
+                  const go = v === OPENCODE_GO_PRESET;
+                  modelRequest.current += 1;
+                  setModels([]);
+                  setLoadingModels(false);
+                  setModelsOpen(false);
+                  setGoPreset(go);
                   setCompatPreset(preset);
                   setFormat(preset ? "openai" : (v as ProfileFormat));
+                  if (go) {
+                    const defaults = opencodeGoPresetDefaults(name);
+                    setFormat(defaults.format);
+                    setBaseUrl(defaults.baseUrl);
+                    setSessionHeaderKey(defaults.sessionHeaderKey);
+                    setUserAgent(defaults.userAgent);
+                    setName(defaults.name);
+                  }
                 }}
               >
                 <SelectTrigger>
@@ -625,6 +665,7 @@ function ProfileSheet({
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
                   <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
+                  <SelectItem value={OPENCODE_GO_PRESET}>OpenCode Go</SelectItem>
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
                 </SelectContent>
@@ -656,13 +697,13 @@ function ProfileSheet({
                   <Button
                     type="button"
                     variant="outline"
-                    size="icon"
-                    className="shrink-0"
+                    className="shrink-0 gap-2"
                     disabled={loadingModels || format === "bedrock-gateway"}
                     onClick={loadModels}
                     title={t("Load available models from the API")}
                   >
                     {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                    {loadingModels ? t("Loading models") : t("Load models")}
                   </Button>
                 </PopoverTrigger>
                 {models.length > 0 && (
@@ -714,7 +755,13 @@ function ProfileSheet({
               className="font-mono"
               placeholder={basePlaceholder}
               value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
+              onChange={(e) => {
+                modelRequest.current += 1;
+                setModels([]);
+                setLoadingModels(false);
+                setBaseUrl(e.target.value);
+                if (goPreset && e.target.value !== OPENCODE_GO_BASE_URL) setGoPreset(false);
+              }}
             />
             {compatPreset && (
               <p className="text-muted-foreground text-xs">
@@ -766,7 +813,12 @@ function ProfileSheet({
               className="font-mono"
               placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
               value={proxy}
-              onChange={(e) => setProxy(e.target.value)}
+              onChange={(e) => {
+                modelRequest.current += 1;
+                setModels([]);
+                setLoadingModels(false);
+                setProxy(e.target.value);
+              }}
             />
             <p className="text-muted-foreground text-xs">
               {t(
@@ -818,7 +870,12 @@ function ProfileSheet({
               type="password"
               placeholder={keyPlaceholder}
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={(e) => {
+                modelRequest.current += 1;
+                setModels([]);
+                setLoadingModels(false);
+                setApiKey(e.target.value);
+              }}
               // A masked field with no autocomplete hint looks like this site's
               // login password: password managers fill it and Save persists the
               // wrong secret over the stored key. new-password keeps them out.
